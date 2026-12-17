@@ -219,10 +219,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 _LOGGER.debug("Created task data with ID: %s", task_id)
 
                 # Retrieve story title for human-readable entity naming
-                story_data = await storage_handler.load_story(story_id)
-                story_title = (
-                    story_data.get("title", story_id) if story_data else story_id
-                )
+                story_title = story_id
+                try:
+                    story_data = await storage_handler.load_story(story_id)
+                    if story_data:
+                        story_title = story_data.get("title", story_id)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "Could not load title of story %s: %s", story_id, err
+                    )
 
                 # Create new TaskEntity (inject progress_entity for UI refresh)
                 progress_entity = (
@@ -250,11 +255,19 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     task_entity
                 )
 
-                # Update progress entity
-                await _refresh_progress_entity(hass, story_id, storage_handler)
-
-                # Keep orders contiguous and refresh the 'task to move' selector
-                await async_normalize_order(hass, storage_handler, story_id)
+                # Orders were already normalized atomically with the add. The
+                # task is committed, so refreshing is best-effort: a failure
+                # here must not report the call as failed (inviting a retry
+                # that would create a duplicate task).
+                try:
+                    await _refresh_progress_entity(hass, story_id, storage_handler)
+                    await async_normalize_order(hass, storage_handler, story_id)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "Task %s was added but refreshing entities failed: %s",
+                        task_id,
+                        err,
+                    )
 
                 _LOGGER.info(
                     "Successfully added task '%s' (ID: %s) to story '%s'",

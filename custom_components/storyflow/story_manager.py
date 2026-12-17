@@ -319,6 +319,23 @@ class StoryManager:
             )
             tasks.append(dict(task_data))
 
+            # Normalize orders to 0..n-1 in the same atomic write as the add, so
+            # no separate post-commit storage operation is needed (a failure
+            # there would report an error although the task already exists).
+            ordered = [
+                t
+                for _, t in sorted(
+                    enumerate(tasks),
+                    key=lambda it: (it[1].get("order", it[0]), it[0]),
+                )
+            ]
+            for position, task in enumerate(ordered):
+                task["order"] = position
+            story_data["tasks"] = ordered
+            task_data["order"] = next(
+                t["order"] for t in ordered if t.get("id") == task_data["id"]
+            )
+
         await self.storage.async_mutate_story(story_id, _apply)
         return task_data
 

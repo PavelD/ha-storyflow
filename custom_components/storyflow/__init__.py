@@ -64,11 +64,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         tasks = entry.data.get("tasks", [])
         await manager.create_story(story_name, story_desc, tasks)
     else:
-        # Propagate description edits made through the options flow
-        story_desc = entry.data.get("story_description")
-        stored = await storage.load_story(story_id)
-        if story_desc is not None and stored.get("description") != story_desc:
-            await storage.async_update_story(story_id, {"description": story_desc})
+        # Storage is the authoritative source for the description. The entry's
+        # ``story_description`` is only a mirror (kept for the Configure form),
+        # so it must never overwrite storage on a plain startup: if HA stopped
+        # after the text entity saved to storage but before it updated the
+        # entry, the entry holds a stale value. Only the options flow (which
+        # sets ``tasks_pending_sync``) is allowed to push a new description.
+        if entry.data.get("tasks_pending_sync"):
+            story_desc = entry.data.get("story_description")
+            stored = await storage.load_story(story_id)
+            if story_desc is not None and stored.get("description") != story_desc:
+                await storage.async_update_story(
+                    story_id, {"description": story_desc}
+                )
 
         # Propagate task additions/removals/edits/reordering made through the
         # options flow. Only done when the options flow flagged a pending change

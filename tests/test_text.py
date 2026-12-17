@@ -78,4 +78,7 @@ async def test_set_value_persists_and_syncs_entry():
     )
     assert entity.native_value == "new text"
     entity.hass.config_entries.async_update_entry.assert_called_once()
+    call = entity.hass.config_entries.async_update_entry.call_args
+    assert call.args[0] is entry
+    assert call.kwargs["data"]["story_description"] == "new text"
     entity.async_write_ha_state.assert_called_once()

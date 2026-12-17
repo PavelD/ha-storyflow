@@ -246,9 +246,7 @@ class StoryManager:
         task_id = f"{story_id}_task_{max_index + 1}"
         # New task goes at the end. Use max(order)+1 rather than len(tasks) so
         # gaps left by deleted tasks can never cause two tasks to share an order.
-        existing_orders = [
-            t["order"] for t in tasks if isinstance(t.get("order"), int)
-        ]
+        existing_orders = [t["order"] for t in tasks if isinstance(t.get("order"), int)]
         order = max(existing_orders) + 1 if existing_orders else len(tasks)
 
         # Create task data structure

@@ -8,7 +8,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .reorder import get_selected_task_id, get_story_task_entities, task_label
-from .task_entity import TaskEntity
+from .task_entity import TaskEntity, task_key
 
 
 async def async_setup_entry(
@@ -63,7 +63,7 @@ async def async_setup_entry(
         entities.append(task_entity)
 
         # Register in the global task lookup used by services
-        hass.data[DOMAIN]["task_entities"][task_id] = task_entity
+        hass.data[DOMAIN]["task_entities"][task_key(story_id, task_id)] = task_entity
 
     # One selector per story: choose which task the Move up/down buttons act on
     move_selector = MoveTaskSelect(story_id, story_name)

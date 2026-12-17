@@ -534,16 +534,16 @@ async def test_entities_registered_during_setup(hass: HomeAssistant):
                 state=task.get("state", "todo"),
                 order=idx,
             )
-            task_entities[task_id] = task_entity
+            task_entities[("test_story", task_id)] = task_entity
 
         # Verify entities are registered
-        assert "test_story_task_0" in hass.data[DOMAIN]["task_entities"]
-        assert "test_story_task_1" in hass.data[DOMAIN]["task_entities"]
+        assert ("test_story", "test_story_task_0") in hass.data[DOMAIN]["task_entities"]
+        assert ("test_story", "test_story_task_1") in hass.data[DOMAIN]["task_entities"]
 
         # Verify get_task_entity works
         from custom_components.storyflow import get_task_entity
 
-        entity = get_task_entity(hass, "test_story_task_0")
+        entity = get_task_entity(hass, "test_story_task_0", "test_story")
         assert entity is not None
         assert entity.task_id == "test_story_task_0"
         assert entity.title == "Task 1"
@@ -587,8 +587,8 @@ async def test_entities_cleaned_up_during_unload(hass: HomeAssistant):
 
         # Manually add entities to registry (simulating sensor.py)
         task_entities = hass.data[DOMAIN]["task_entities"]
-        task_entities["test_story_task_0"] = "mock_entity_1"
-        task_entities["test_story_task_1"] = "mock_entity_2"
+        task_entities[("test_story", "test_story_task_0")] = "mock_entity_1"
+        task_entities[("test_story", "test_story_task_1")] = "mock_entity_2"
 
         # Verify entities are registered
         assert len(task_entities) == 2
@@ -602,8 +602,8 @@ async def test_entities_cleaned_up_during_unload(hass: HomeAssistant):
             await async_unload_entry(hass, entry)
 
         # Verify entities are removed
-        assert "test_story_task_0" not in hass.data[DOMAIN]["task_entities"]
-        assert "test_story_task_1" not in hass.data[DOMAIN]["task_entities"]
+        assert ("test_story", "test_story_task_0") not in hass.data[DOMAIN]["task_entities"]
+        assert ("test_story", "test_story_task_1") not in hass.data[DOMAIN]["task_entities"]
 
 
 async def test_multiple_stories_entity_registry(hass: HomeAssistant):
@@ -657,12 +657,12 @@ async def test_multiple_stories_entity_registry(hass: HomeAssistant):
 
         # Manually add entities (simulating sensor.py)
         task_entities = hass.data[DOMAIN]["task_entities"]
-        task_entities["story_1_task_0"] = "mock_entity_1a"
-        task_entities["story_2_task_0"] = "mock_entity_2a"
+        task_entities[("story_1", "story_1_task_0")] = "mock_entity_1a"
+        task_entities[("story_2", "story_2_task_0")] = "mock_entity_2a"
 
         # Verify both stories' entities coexist
-        assert "story_1_task_0" in task_entities
-        assert "story_2_task_0" in task_entities
+        assert ("story_1", "story_1_task_0") in task_entities
+        assert ("story_2", "story_2_task_0") in task_entities
         assert len(task_entities) == 2
 
         # Unload first story
@@ -674,8 +674,8 @@ async def test_multiple_stories_entity_registry(hass: HomeAssistant):
             await async_unload_entry(hass, entry1)
 
         # Only story 1's entities should be removed
-        assert "story_1_task_0" not in task_entities
-        assert "story_2_task_0" in task_entities
+        assert ("story_1", "story_1_task_0") not in task_entities
+        assert ("story_2", "story_2_task_0") in task_entities
 
 
 async def test_entity_lookup_with_legacy_story_id(hass: HomeAssistant):
@@ -713,12 +713,12 @@ async def test_entity_lookup_with_legacy_story_id(hass: HomeAssistant):
 
         # Manually add entity with derived story_id (simulating sensor.py)
         task_entities = hass.data[DOMAIN]["task_entities"]
-        task_entities["my_test_story_task_0"] = "mock_entity"
+        task_entities[("my_test_story", "my_test_story_task_0")] = "mock_entity"
 
         # Verify entity is accessible
         from custom_components.storyflow import get_task_entity
 
-        entity = get_task_entity(hass, "my_test_story_task_0")
+        entity = get_task_entity(hass, "my_test_story_task_0", "my_test_story")
         assert entity is not None
 
         # Unload should clean up using derived story_id
@@ -730,4 +730,4 @@ async def test_entity_lookup_with_legacy_story_id(hass: HomeAssistant):
             await async_unload_entry(hass, entry)
 
         # Entity should be removed
-        assert "my_test_story_task_0" not in task_entities
+        assert ("my_test_story", "my_test_story_task_0") not in task_entities

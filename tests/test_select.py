@@ -195,10 +195,10 @@ async def test_select_setup_entry_registers_task_entities_in_hass_data():
     await async_setup_entry(hass, entry, async_add_entities)
 
     task_entities = hass.data[DOMAIN]["task_entities"]
-    assert "task-a" in task_entities
-    assert "task-b" in task_entities
-    assert isinstance(task_entities["task-a"], TaskEntity)
-    assert isinstance(task_entities["task-b"], TaskEntity)
+    assert ("story-1", "task-a") in task_entities
+    assert ("story-1", "task-b") in task_entities
+    assert isinstance(task_entities[("story-1", "task-a")], TaskEntity)
+    assert isinstance(task_entities[("story-1", "task-b")], TaskEntity)
 
 
 # =============================================================================

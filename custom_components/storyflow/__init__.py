@@ -9,23 +9,25 @@ from .const import DOMAIN
 from .services import async_setup_services, async_unload_services
 from .storage_handler import StorageHandler
 from .story_manager import StoryManager
-from .task_entity import get_task_unique_id
+from .task_entity import find_task_entity, get_task_unique_id, task_key
 
 PLATFORMS = ["sensor", "select", "text", "button"]
 
 
-def get_task_entity(hass: HomeAssistant, task_id: str):
+def get_task_entity(hass: HomeAssistant, task_id: str, story_id: str | None = None):
     """
     Find a task entity by task_id.
 
     Args:
         hass: Home Assistant instance
-        task_id: Unique task identifier
+        task_id: Task identifier (unique within a story)
+        story_id: Story the task belongs to; required to disambiguate when the
+            same task ID exists in several stories
 
     Returns:
         TaskEntity if found, None otherwise
     """
-    return hass.data[DOMAIN]["task_entities"].get(task_id)
+    return find_task_entity(hass, task_id, story_id)
 
 
 # Integration can only be configured via config flow, not YAML
@@ -39,7 +41,7 @@ async def async_setup(hass: HomeAssistant, config: dict):
         DOMAIN,
         {
             "service_ref_count": 0,
-            "task_entities": {},  # {task_id: TaskEntity}
+            "task_entities": {},  # {(story_id, task_id): TaskEntity}
             "entries": {},  # {entry_id: {"manager": ..., "storage": ...}}
         },
     )
@@ -119,14 +121,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # (task ids come from storage and may differ from the configured index)
     task_entities = hass.data[DOMAIN]["task_entities"]
     tasks = entry.data.get("tasks", [])
-    stale_ids = {f"{story_id}_task_{idx}" for idx in range(len(tasks))}
-    stale_ids.update(
-        task_id
-        for task_id, entity in list(task_entities.items())
+    stale_keys = {
+        task_key(story_id, f"{story_id}_task_{idx}") for idx in range(len(tasks))
+    }
+    stale_keys.update(
+        key
+        for key, entity in list(task_entities.items())
         if getattr(entity, "story_id", None) == story_id
     )
-    for task_id in stale_ids:
-        task_entities.pop(task_id, None)
+    for key in stale_keys:
+        task_entities.pop(key, None)
 
     # Unload services
     await async_unload_services(hass)

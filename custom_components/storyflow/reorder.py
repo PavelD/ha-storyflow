@@ -9,6 +9,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .storage_handler import NO_SAVE
+from .task_entity import task_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -132,7 +133,7 @@ def _refresh_entities(hass: HomeAssistant, story_id: str, ordered: list) -> None
     """Push the new order into the live entities."""
     task_entities = hass.data[DOMAIN].get("task_entities", {})
     for position, task in enumerate(ordered):
-        entity = task_entities.get(task.get("id"))
+        entity = task_entities.get(task_key(story_id, task.get("id")))
         if entity is None:
             continue
         entity.order = position

@@ -36,7 +36,7 @@ def _hass(storage):
     hass = MagicMock()
     hass.data = {DOMAIN: {"task_entities": {}, "entries": {}}}
     for idx, tid in enumerate("abc"):
-        hass.data[DOMAIN]["task_entities"][tid] = TaskEntity(
+        hass.data[DOMAIN]["task_entities"][("s1", tid)] = TaskEntity(
             "s1", tid, tid.upper(), "", storage, order=idx, story_name="S"
         )
     return hass
@@ -85,6 +85,19 @@ async def test_move_down_swaps_and_persists():
     assert [e.task_id for e in get_story_task_entities(hass, "s1")] == ["b", "a", "c"]
 
 
+def test_same_task_id_in_two_stories_keeps_both_entities():
+    storage = _storage(_story())
+    hass = _hass(storage)
+    # A second story reuses task id "a"
+    hass.data[DOMAIN]["task_entities"][("s2", "a")] = TaskEntity(
+        "s2", "a", "A2", "", storage, order=0, story_name="S2"
+    )
+
+    assert [e.story_id for e in get_story_task_entities(hass, "s2")] == ["s2"]
+    assert [e.task_id for e in get_story_task_entities(hass, "s1")] == ["a", "b", "c"]
+    assert len(hass.data[DOMAIN]["task_entities"]) == 4
+
+
 @pytest.mark.asyncio
 async def test_move_up_at_top_is_noop():
     storage = _storage(_story())
@@ -118,7 +131,7 @@ async def test_normalize_order_closes_gaps_after_delete():
     saved = storage.save_story.call_args[0][1]["tasks"]
     assert [t["order"] for t in saved] == [0, 1, 2]
     assert [t["id"] for t in saved] == ["a", "c", "d"]
-    assert hass.data[DOMAIN]["task_entities"]["c"].order == 1
+    assert hass.data[DOMAIN]["task_entities"][("s1", "c")].order == 1
 
 
 @pytest.mark.asyncio

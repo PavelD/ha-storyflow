@@ -74,9 +74,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             story_desc = entry.data.get("story_description")
             stored = await storage.load_story(story_id)
             if story_desc is not None and stored.get("description") != story_desc:
-                await storage.async_update_story(
-                    story_id, {"description": story_desc}
-                )
+                await storage.async_update_story(story_id, {"description": story_desc})
 
         # Propagate task additions/removals/edits/reordering made through the
         # options flow. Only done when the options flow flagged a pending change
@@ -96,9 +94,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         entity_reg.async_remove(ha_entity_id)
             hass.config_entries.async_update_entry(
                 entry,
-                data={
-                    k: v for k, v in entry.data.items() if k != "tasks_pending_sync"
-                },
+                data={k: v for k, v in entry.data.items() if k != "tasks_pending_sync"},
             )
 
     # Store manager and storage in hass.data under the dedicated "entries" key

@@ -251,9 +251,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 async_add_entities([task_entity])
 
                 # Add entity to entity lookup registry
-                hass.data[DOMAIN]["task_entities"][task_key(story_id, task_id)] = (
-                    task_entity
-                )
+                hass.data[DOMAIN]["task_entities"][
+                    task_key(story_id, task_id)
+                ] = task_entity
 
                 # Orders were already normalized atomically with the add. The
                 # task is committed, so refreshing is best-effort: a failure

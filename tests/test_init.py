@@ -602,8 +602,12 @@ async def test_entities_cleaned_up_during_unload(hass: HomeAssistant):
             await async_unload_entry(hass, entry)
 
         # Verify entities are removed
-        assert ("test_story", "test_story_task_0") not in hass.data[DOMAIN]["task_entities"]
-        assert ("test_story", "test_story_task_1") not in hass.data[DOMAIN]["task_entities"]
+        assert ("test_story", "test_story_task_0") not in hass.data[DOMAIN][
+            "task_entities"
+        ]
+        assert ("test_story", "test_story_task_1") not in hass.data[DOMAIN][
+            "task_entities"
+        ]
 
 
 async def test_multiple_stories_entity_registry(hass: HomeAssistant):

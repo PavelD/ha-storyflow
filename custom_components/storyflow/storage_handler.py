@@ -5,7 +5,6 @@ from typing import Any
 from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 
-
 NO_SAVE = object()  # sentinel a mutator returns to skip persisting
 
 

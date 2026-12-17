@@ -123,7 +123,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Remove task entities from the lookup registry
     # (task ids come from storage and may differ from the configured index)
-    task_entities = hass.data[DOMAIN]["task_entities"]
+    task_entities = hass.data[DOMAIN].setdefault("task_entities", {})
     tasks = entry.data.get("tasks", [])
     stale_keys = {
         task_key(story_id, f"{story_id}_task_{idx}") for idx in range(len(tasks))

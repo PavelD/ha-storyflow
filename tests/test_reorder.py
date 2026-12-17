@@ -145,7 +145,7 @@ async def test_normalize_order_noop_when_already_contiguous():
 
 
 @pytest.mark.asyncio
-async def test_add_task_order_is_max_plus_one_with_gaps():
+async def test_add_task_normalizes_order_with_gaps():
     from custom_components.storyflow.story_manager import StoryManager
 
     storage = _storage(
@@ -163,7 +163,8 @@ async def test_add_task_order_is_max_plus_one_with_gaps():
         story_id="s", title="New"
     )
 
-    assert result["order"] == 4
+    # Appended after the gap, then orders are normalized to 0..n-1
+    assert result["order"] == 2
 
 
 @pytest.mark.asyncio

@@ -19,6 +19,13 @@ def mock_hass():
 def mock_storage():
     """Mock StorageHandler."""
     storage = AsyncMock(spec=StorageHandler)
+
+    async def _mutate(story_id, mutator):
+        # Apply the mutator to whatever load_story returns, like the real store
+        story = await storage.load_story(story_id)
+        return mutator(story)
+
+    storage.async_mutate_story.side_effect = _mutate
     return storage
 
 
@@ -504,7 +511,8 @@ async def test_add_task_success_all_fields(story_manager, mock_storage):
     assert result["state"] == "progress"
     assert result["order"] == 1  # Second task, index 1
 
-    mock_storage.async_add_task.assert_called_once_with("kitchen", result)
+    stored = mock_storage.load_story.return_value["tasks"]
+    assert stored[-1] == result
 
 
 @pytest.mark.asyncio
@@ -571,7 +579,7 @@ async def test_add_task_invalid_state(story_manager, mock_storage):
         )
 
     # Storage should not be called when state is invalid
-    mock_storage.async_add_task.assert_not_called()
+    mock_storage.async_mutate_story.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -585,7 +593,7 @@ async def test_add_task_story_not_found(story_manager, mock_storage):
             title="Task",
         )
 
-    mock_storage.async_add_task.assert_not_called()
+    mock_storage.async_mutate_story.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -621,10 +629,9 @@ async def test_add_task_persists_to_storage(story_manager, mock_storage):
     await story_manager.async_add_task(story_id="mystory", title="New Task")
 
     # Verify storage was called with correct task data
-    mock_storage.async_add_task.assert_called_once()
-    call_args = mock_storage.async_add_task.call_args
-    assert call_args[0][0] == "mystory"
-    task_data = call_args[0][1]
+    mock_storage.async_mutate_story.assert_called_once()
+    assert mock_storage.async_mutate_story.call_args[0][0] == "mystory"
+    task_data = mock_storage.load_story.return_value["tasks"][0]
     assert task_data["id"] == "mystory_task_0"
     assert task_data["title"] == "New Task"
 

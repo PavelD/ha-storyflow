@@ -71,6 +71,10 @@ async def async_setup_entry(
     if story_id is None:
         story_id = story_name.lower().replace(" ", "_")
 
+    # Store the callback so the clone_story service can add move buttons
+    # for a cloned story without a full reload.
+    hass.data[DOMAIN].setdefault("button_callbacks", {})[story_id] = async_add_entities
+
     async_add_entities(
         [
             MoveTaskButton(story_id, story_name, storage_handler, "up"),

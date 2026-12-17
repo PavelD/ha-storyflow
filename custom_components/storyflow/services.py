@@ -10,7 +10,9 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN, TASK_STATES
 from .exceptions import TaskNotFoundError
+from .button import MoveTaskButton
 from .reorder import async_normalize_order
+from .select import MoveTaskSelect
 from .story_progress_entity import StoryProgressEntity
 from .task_entity import TaskEntity, get_task_unique_id
 
@@ -437,7 +439,38 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 # Register the select callback so add_task works on the cloned story
                 hass.data[DOMAIN]["select_callbacks"][new_story_id] = select_add
                 hass.data[DOMAIN]["sensor_callbacks"][new_story_id] = sensor_add
-                select_add(task_entities)
+
+                # Move selector → select platform (device-page reorder control)
+                move_selector = MoveTaskSelect(new_story_id, cloned_story_name)
+                hass.data[DOMAIN].setdefault("move_selectors", {})[
+                    new_story_id
+                ] = move_selector
+                select_add([*task_entities, move_selector])
+
+                # Move up/down buttons → button platform
+                button_add = hass.data[DOMAIN].get("button_callbacks", {}).get(story_id)
+                if button_add is None:
+                    _LOGGER.warning(
+                        "Button callback missing for story '%s'; move buttons for "
+                        "cloned story '%s' will appear after reload",
+                        story_id,
+                        new_story_id,
+                    )
+                else:
+                    hass.data[DOMAIN]["button_callbacks"][new_story_id] = button_add
+                    button_add(
+                        [
+                            MoveTaskButton(
+                                new_story_id, cloned_story_name, storage_handler, "up"
+                            ),
+                            MoveTaskButton(
+                                new_story_id,
+                                cloned_story_name,
+                                storage_handler,
+                                "down",
+                            ),
+                        ]
+                    )
 
             _LOGGER.info(
                 "Successfully cloned story '%s' → '%s'",

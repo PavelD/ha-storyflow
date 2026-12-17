@@ -49,6 +49,8 @@
 - ✅ Progress updates immediately when a task state is changed via the dropdown
 - ✅ Options flow: edit story name, description and tasks after setup (**Configure** on the integration)
 - ✅ Task state and assignment are preserved across reloads and option edits
+- ✅ Editable story description as a `text` entity on the story's device page
+- ✅ Stable task order, with **Move task up / down** buttons and a **Task to move** selector on the device page
 
 #### ⏳ Milestone 5: Documentation & Examples (Planned)
 - Rich service documentation in Home Assistant UI
@@ -73,6 +75,8 @@
 - ✏️ Update task title and/or description (`update_task`)
 - 🔁 Clone stories for recurring projects with tasks reset (`clone_story`)
 - 🔄 Progress entity auto-updates when tasks are added, removed, or when a story is cloned
+- 📝 Edit the story description directly from the device page (`text` entity)
+- ↕️ Reorder tasks with **Move task up / down** buttons; order stays stable and contiguous after adding or deleting tasks
 
 **⏳ Coming Soon (Milestone 5):**
 - 📖 Rich service documentation in Home Assistant UI
@@ -181,6 +185,38 @@ select.kitchen_renovation_install_cabinets:
     assigned_to: "person.john"
     order: 0
 ```
+
+### Story Description Entity
+
+**Platform**: `text`
+
+**Name**: `<Story Name> Description` (unique ID `storyflow_<story_id>_description`), attached to the story's device.
+
+**State**: The story description, truncated to 255 characters (the Home Assistant state limit).
+The full text is always available in the `description` attribute.
+
+Editing the value (e.g. from the device page) saves it to storage and keeps the integration's
+**Configure** form in sync.
+
+**Attributes**:
+```yaml
+story_id: "kitchen"
+description: "Full description, may be longer than 255 characters"
+```
+
+### Task Ordering Entities
+
+Each story's device page also has controls to change the order of its tasks:
+
+| Entity | Platform | Name | Purpose |
+|--------|----------|------|---------|
+| Task selector | `select` | `<Story Name> Task to move` | Choose which task to move (options are numbered in current order, e.g. `01. Install cabinets`; defaults to the first task) |
+| Move up | `button` | `<Story Name> Move task up` | Moves the selected task one position up |
+| Move down | `button` | `<Story Name> Move task down` | Moves the selected task one position down |
+
+- Task order is persisted in each task's `order` attribute and renumbered contiguously (`0..n-1`) on every move.
+- Order is also normalized after `add_task` and `delete_task`, so deleting a task leaves no gaps.
+- Pressing a button when the task is already first/last does nothing; pressing it with no tasks raises an error.
 
 ### Progress Entity
 

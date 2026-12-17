@@ -1,5 +1,12 @@
+import asyncio
+from collections.abc import Callable
+from typing import Any
+
 from homeassistant.helpers.storage import Store
 from .const import DOMAIN
+
+
+NO_SAVE = object()  # sentinel a mutator returns to skip persisting
 
 
 class StorageHandler:
@@ -9,6 +16,9 @@ class StorageHandler:
 
     def __init__(self, hass):
         self.store = Store(hass, self.VERSION, f"{DOMAIN}.json")
+        # Serializes every read-modify-write on the shared store so overlapping
+        # operations cannot overwrite each other's changes (lost updates).
+        self._lock = asyncio.Lock()
 
     async def save_story(self, story_id, data):
         """Save a complete story to storage.
@@ -17,9 +27,37 @@ class StorageHandler:
             story_id: The story identifier
             data: Complete story data dictionary
         """
-        current = await self.store.async_load() or {}
-        current[story_id] = data
-        await self.store.async_save(current)
+        async with self._lock:
+            current = await self.store.async_load() or {}
+            current[story_id] = data
+            await self.store.async_save(current)
+
+    async def async_mutate_story(
+        self, story_id: str, mutator: Callable[[dict], Any]
+    ) -> Any:
+        """Atomically load a story, apply ``mutator`` and save it.
+
+        The mutator is synchronous and receives the freshly loaded story dict,
+        which it must mutate in place. If it raises, nothing is saved. If it
+        returns `NO_SAVE` the write is skipped (nothing changed).
+
+        Returns:
+            Whatever the mutator returns.
+
+        Raises:
+            ValueError: If the story is not found.
+        """
+        async with self._lock:
+            current = await self.store.async_load() or {}
+            story_data = current.get(story_id)
+            if not story_data:
+                raise ValueError(f"Story '{story_id}' not found")
+            result = mutator(story_data)
+            if result is NO_SAVE:
+                return None
+            current[story_id] = story_data
+            await self.store.async_save(current)
+            return result
 
     async def load_story(self, story_id):
         """Load a single story from storage.
@@ -59,12 +97,7 @@ class StorageHandler:
         Raises:
             ValueError: If story not found
         """
-        story_data = await self.load_story(story_id)
-        if not story_data:
-            raise ValueError(f"Story '{story_id}' not found")
-
-        story_data.update(updates)
-        await self.save_story(story_id, story_data)
+        await self.async_mutate_story(story_id, lambda story: story.update(updates))
 
     async def async_get_task(self, story_id: str, task_id: str) -> dict | None:
         """Get a specific task from a story.
@@ -99,23 +132,15 @@ class StorageHandler:
         Raises:
             ValueError: If story or task not found
         """
-        story_data = await self.load_story(story_id)
-        if not story_data:
-            raise ValueError(f"Story '{story_id}' not found")
 
-        tasks = story_data.get("tasks", [])
-        task_found = False
-
-        for task in tasks:
-            if task.get("id") == task_id:
-                task.update(updates)
-                task_found = True
-                break
-
-        if not task_found:
+        def _apply(story_data: dict) -> None:
+            for task in story_data.get("tasks", []):
+                if task.get("id") == task_id:
+                    task.update(updates)
+                    return
             raise ValueError(f"Task '{task_id}' not found in story '{story_id}'")
 
-        await self.save_story(story_id, story_data)
+        await self.async_mutate_story(story_id, _apply)
 
     async def async_add_task(self, story_id: str, task_data: dict) -> None:
         """Add a new task to a story.
@@ -127,25 +152,22 @@ class StorageHandler:
         Raises:
             ValueError: If story not found or task_data invalid
         """
-        story_data = await self.load_story(story_id)
-        if not story_data:
-            raise ValueError(f"Story '{story_id}' not found")
-
         if "id" not in task_data:
             raise ValueError("Task data must include 'id' field")
 
-        tasks = story_data.get("tasks", [])
+        def _apply(story_data: dict) -> None:
+            tasks = story_data.get("tasks", [])
 
-        # Prevent duplicate task IDs within the same story
-        if any(task.get("id") == task_data["id"] for task in tasks):
-            raise ValueError(
-                f"Task with id '{task_data['id']}' already exists in story '{story_id}'"
-            )
+            # Prevent duplicate task IDs within the same story
+            if any(task.get("id") == task_data["id"] for task in tasks):
+                raise ValueError(
+                    f"Task with id '{task_data['id']}' already exists in story '{story_id}'"
+                )
 
-        tasks.append(task_data)
-        story_data["tasks"] = tasks
+            tasks.append(task_data)
+            story_data["tasks"] = tasks
 
-        await self.save_story(story_id, story_data)
+        await self.async_mutate_story(story_id, _apply)
 
     async def async_delete_task(self, story_id: str, task_id: str) -> None:
         """Delete a task from a story.
@@ -157,16 +179,12 @@ class StorageHandler:
         Raises:
             ValueError: If story or task not found
         """
-        story_data = await self.load_story(story_id)
-        if not story_data:
-            raise ValueError(f"Story '{story_id}' not found")
 
-        tasks = story_data.get("tasks", [])
-        original_count = len(tasks)
+        def _apply(story_data: dict) -> None:
+            tasks = story_data.get("tasks", [])
+            remaining = [t for t in tasks if t.get("id") != task_id]
+            if len(remaining) == len(tasks):
+                raise ValueError(f"Task '{task_id}' not found in story '{story_id}'")
+            story_data["tasks"] = remaining
 
-        story_data["tasks"] = [t for t in tasks if t.get("id") != task_id]
-
-        if len(story_data["tasks"]) == original_count:
-            raise ValueError(f"Task '{task_id}' not found in story '{story_id}'")
-
-        await self.save_story(story_id, story_data)
+        await self.async_mutate_story(story_id, _apply)

@@ -225,43 +225,42 @@ class StoryManager:
                 f"Invalid state '{state}'. Must be one of: {', '.join(TASK_STATES)}"
             )
 
-        # Validate story exists, then load data in a single round-trip to avoid
-        # a race condition where separate calls to async_generate_task_id and
-        # load_story could see different task lists if a concurrent add happens
-        # between them.
         await self.async_validate_story_exists(story_id)
-        story_data = await self.storage.load_story(story_id)
-        tasks = story_data.get("tasks", [])
 
-        # Derive task_id and order from the same snapshot of the task list
-        max_index = -1
-        for existing_task in tasks:
-            existing_id = existing_task.get("id", "")
-            if existing_id.startswith(f"{story_id}_task_"):
-                try:
-                    index = int(existing_id.split("_task_")[-1])
-                    max_index = max(max_index, index)
-                except ValueError:
-                    pass  # Skip malformed task IDs
-        task_id = f"{story_id}_task_{max_index + 1}"
-        # New task goes at the end. Use max(order)+1 rather than len(tasks) so
-        # gaps left by deleted tasks can never cause two tasks to share an order.
-        existing_orders = [t["order"] for t in tasks if isinstance(t.get("order"), int)]
-        order = max(existing_orders) + 1 if existing_orders else len(tasks)
+        task_data: dict = {}
 
-        # Create task data structure
-        task_data = {
-            "id": task_id,
-            "title": title,
-            "description": description,
-            "assigned_to": assigned_to,
-            "state": state,
-            "order": order,
-        }
+        def _apply(story_data: dict) -> None:
+            # Derive task_id and order inside the storage lock so concurrent
+            # adds can never see the same snapshot (duplicate ids/orders).
+            tasks = story_data.setdefault("tasks", [])
+            max_index = -1
+            for existing_task in tasks:
+                existing_id = existing_task.get("id", "")
+                if existing_id.startswith(f"{story_id}_task_"):
+                    try:
+                        index = int(existing_id.split("_task_")[-1])
+                        max_index = max(max_index, index)
+                    except ValueError:
+                        pass  # Skip malformed task IDs
+            # New task goes at the end. Use max(order)+1 rather than len(tasks)
+            # so gaps left by deleted tasks never cause shared orders.
+            existing_orders = [
+                t["order"] for t in tasks if isinstance(t.get("order"), int)
+            ]
+            order = max(existing_orders) + 1 if existing_orders else len(tasks)
+            task_data.update(
+                {
+                    "id": f"{story_id}_task_{max_index + 1}",
+                    "title": title,
+                    "description": description,
+                    "assigned_to": assigned_to,
+                    "state": state,
+                    "order": order,
+                }
+            )
+            tasks.append(dict(task_data))
 
-        # Add task to storage
-        await self.storage.async_add_task(story_id, task_data)
-
+        await self.storage.async_mutate_story(story_id, _apply)
         return task_data
 
     async def async_delete_task(self, story_id: str, task_id: str) -> None:

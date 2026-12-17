@@ -19,6 +19,9 @@ from custom_components.storyflow.select import MoveTaskSelect
 from custom_components.storyflow.task_entity import TaskEntity
 
 
+from custom_components.storyflow.storage_handler import NO_SAVE  # noqa: E402
+
+
 def _story():
     return {
         "tasks": [
@@ -43,6 +46,17 @@ def _storage(story):
     storage = AsyncMock()
     storage.load_story = AsyncMock(return_value=story)
     storage.save_story = AsyncMock()
+
+    async def _mutate(story_id, mutator):
+        if not story:
+            raise ValueError(f"Story '{story_id}' not found")
+        result = mutator(story)
+        if result is NO_SAVE:
+            return None
+        await storage.save_story(story_id, story)
+        return result
+
+    storage.async_mutate_story = AsyncMock(side_effect=_mutate)
     return storage
 
 
@@ -121,10 +135,8 @@ async def test_normalize_order_noop_when_already_contiguous():
 async def test_add_task_order_is_max_plus_one_with_gaps():
     from custom_components.storyflow.story_manager import StoryManager
 
-    storage = AsyncMock()
-    storage.async_story_exists = AsyncMock(return_value=True)
-    storage.load_story = AsyncMock(
-        return_value={
+    storage = _storage(
+        {
             "title": "S",
             "tasks": [
                 {"id": "s_task_0", "title": "A", "order": 0},
@@ -132,7 +144,7 @@ async def test_add_task_order_is_max_plus_one_with_gaps():
             ],
         }
     )
-    storage.async_add_task = AsyncMock()
+    storage.async_story_exists = AsyncMock(return_value=True)
 
     result = await StoryManager(storage, MagicMock()).async_add_task(
         story_id="s", title="New"

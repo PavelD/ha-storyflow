@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
+from .storage_handler import NO_SAVE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,35 +53,42 @@ async def async_move_task(
     Raises:
         ValueError: If the story or task cannot be found.
     """
-    story_data = await storage.load_story(story_id)
-    if not story_data:
-        raise ValueError(f"Story '{story_id}' not found")
+    result: dict = {}
 
-    tasks = story_data.get("tasks", [])
-    ordered = [
-        t
-        for _, t in sorted(
-            enumerate(tasks),
-            key=lambda it: (it[1].get("order", it[0]), it[0]),
-        )
-    ]
+    def _apply(story_data: dict):
+        tasks = story_data.get("tasks", [])
+        ordered = [
+            t
+            for _, t in sorted(
+                enumerate(tasks),
+                key=lambda it: (it[1].get("order", it[0]), it[0]),
+            )
+        ]
 
-    idx = next((i for i, t in enumerate(ordered) if t.get("id") == task_id), None)
-    if idx is None:
-        raise ValueError(f"Task '{task_id}' not found in story '{story_id}'")
+        idx = next((i for i, t in enumerate(ordered) if t.get("id") == task_id), None)
+        if idx is None:
+            raise ValueError(f"Task '{task_id}' not found in story '{story_id}'")
 
-    new_idx = idx + delta
-    if new_idx < 0 or new_idx >= len(ordered):
+        new_idx = idx + delta
+        if new_idx < 0 or new_idx >= len(ordered):
+            result["moved"] = False
+            return NO_SAVE
+
+        ordered[idx], ordered[new_idx] = ordered[new_idx], ordered[idx]
+        for position, task in enumerate(ordered):
+            task["order"] = position
+
+        story_data["tasks"] = ordered
+        result["ordered"] = ordered
+        result["moved"] = True
+
+    # Load, reorder and save atomically so overlapping writes are not lost.
+    await storage.async_mutate_story(story_id, _apply)
+
+    if not result.get("moved"):
         return False
 
-    ordered[idx], ordered[new_idx] = ordered[new_idx], ordered[idx]
-    for position, task in enumerate(ordered):
-        task["order"] = position
-
-    story_data["tasks"] = ordered
-    await storage.save_story(story_id, story_data)
-
-    _refresh_entities(hass, story_id, ordered)
+    _refresh_entities(hass, story_id, result["ordered"])
     return True
 
 
@@ -90,27 +98,34 @@ async def async_normalize_order(hass: HomeAssistant, storage, story_id: str) -> 
     Call after adding or deleting a task so there are no gaps or duplicates and
     the entity names and the 'task to move' selector reflect the real order.
     """
-    story_data = await storage.load_story(story_id)
-    if not story_data:
-        return
+    result: dict = {}
 
-    tasks = story_data.get("tasks", [])
-    ordered = [
-        t
-        for _, t in sorted(
-            enumerate(tasks),
-            key=lambda it: (it[1].get("order", it[0]), it[0]),
-        )
-    ]
-    if [t.get("order") for t in ordered] != list(range(len(ordered))) or [
-        t.get("id") for t in ordered
-    ] != [t.get("id") for t in tasks]:
-        for position, task in enumerate(ordered):
-            task["order"] = position
-        story_data["tasks"] = ordered
-        await storage.save_story(story_id, story_data)
+    def _apply(story_data: dict):
+        tasks = story_data.get("tasks", [])
+        ordered = [
+            t
+            for _, t in sorted(
+                enumerate(tasks),
+                key=lambda it: (it[1].get("order", it[0]), it[0]),
+            )
+        ]
+        result["ordered"] = ordered
+        if [t.get("order") for t in ordered] != list(range(len(ordered))) or [
+            t.get("id") for t in ordered
+        ] != [t.get("id") for t in tasks]:
+            for position, task in enumerate(ordered):
+                task["order"] = position
+            story_data["tasks"] = ordered
+            return None
+        return NO_SAVE
 
-    _refresh_entities(hass, story_id, ordered)
+    try:
+        # Load, renumber and save atomically so overlapping writes are not lost.
+        await storage.async_mutate_story(story_id, _apply)
+    except ValueError:
+        return  # Story not found
+
+    _refresh_entities(hass, story_id, result["ordered"])
 
 
 def _refresh_entities(hass: HomeAssistant, story_id: str, ordered: list) -> None:

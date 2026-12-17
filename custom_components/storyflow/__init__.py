@@ -3,11 +3,13 @@
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .services import async_setup_services, async_unload_services
 from .storage_handler import StorageHandler
 from .story_manager import StoryManager
+from .task_entity import get_task_unique_id
 
 PLATFORMS = ["sensor", "select", "text", "button"]
 
@@ -66,6 +68,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if story_desc is not None and stored.get("description") != story_desc:
             await storage.async_update_story(story_id, {"description": story_desc})
 
+        # Propagate task additions/removals/edits/reordering made through the
+        # options flow. Only done when the options flow flagged a pending change
+        # so tasks added at runtime via services are not discarded on reload.
+        if entry.data.get("tasks_pending_sync"):
+            removed_ids = await manager.async_sync_configured_tasks(
+                story_id, entry.data.get("tasks", [])
+            )
+            entity_reg = er.async_get(hass)
+            for task_id in removed_ids:
+                unique_id = get_task_unique_id(task_id)
+                for platform in ("select", "sensor"):
+                    ha_entity_id = entity_reg.async_get_entity_id(
+                        platform, DOMAIN, unique_id
+                    )
+                    if ha_entity_id:
+                        entity_reg.async_remove(ha_entity_id)
+            hass.config_entries.async_update_entry(
+                entry,
+                data={
+                    k: v for k, v in entry.data.items() if k != "tasks_pending_sync"
+                },
+            )
+
     # Store manager and storage in hass.data under the dedicated "entries" key
     hass.data[DOMAIN].setdefault("entries", {})
     hass.data[DOMAIN]["entries"][entry.entry_id] = {
@@ -91,10 +116,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         story_id = story_name.lower().replace(" ", "_")
 
     # Remove task entities from the lookup registry
+    # (task ids come from storage and may differ from the configured index)
+    task_entities = hass.data[DOMAIN]["task_entities"]
     tasks = entry.data.get("tasks", [])
-    for idx in range(len(tasks)):
-        task_id = f"{story_id}_task_{idx}"
-        hass.data[DOMAIN]["task_entities"].pop(task_id, None)
+    stale_ids = {f"{story_id}_task_{idx}" for idx in range(len(tasks))}
+    stale_ids.update(
+        task_id
+        for task_id, entity in list(task_entities.items())
+        if getattr(entity, "story_id", None) == story_id
+    )
+    for task_id in stale_ids:
+        task_entities.pop(task_id, None)
 
     # Unload services
     await async_unload_services(hass)

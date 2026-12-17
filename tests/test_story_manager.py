@@ -1113,3 +1113,39 @@ async def test_clone_story_deep_copy_semantics(story_manager, mock_storage):
     assert original_story_data["tasks"][0]["title"] == "Original Task"
     assert original_story_data["tasks"][0]["state"] == "done"
     assert original_story_data["tasks"][0]["description"] == "Original desc"
+
+
+@pytest.mark.asyncio
+async def test_sync_configured_tasks_reconciles(story_manager, mock_storage):
+    '''Add, remove, edit and reorder are applied; state/id kept for matches.'''
+    story = {
+        'title': 'S',
+        'description': '',
+        'tasks': [
+            {'id': 's_task_0', 'title': 'A', 'description': 'a', 'state': 'done', 'assigned_to': 'person.x', 'order': 0},
+            {'id': 's_task_1', 'title': 'B', 'description': 'b', 'state': 'todo', 'assigned_to': None, 'order': 1},
+        ],
+    }
+
+    async def _mutate(story_id, mutator):
+        return mutator(story)
+
+    mock_storage.async_mutate_story.side_effect = _mutate
+
+    removed = await story_manager.async_sync_configured_tasks(
+        's',
+        [
+            {'title': 'C', 'description': 'new'},
+            {'title': 'A', 'description': 'edited'},
+        ],
+    )
+
+    assert removed == ['s_task_1']
+    assert [t['title'] for t in story['tasks']] == ['C', 'A']
+    assert [t['order'] for t in story['tasks']] == [0, 1]
+    assert story['tasks'][0]['id'] == 's_task_2'
+    assert story['tasks'][0]['state'] == 'todo'
+    assert story['tasks'][1]['id'] == 's_task_0'
+    assert story['tasks'][1]['state'] == 'done'
+    assert story['tasks'][1]['description'] == 'edited'
+

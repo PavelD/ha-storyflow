@@ -66,6 +66,65 @@ class StoryManager:
         await self.storage.save_story(story_id, data)
         return story_id
 
+    async def async_sync_configured_tasks(
+        self, story_id: str, configured_tasks: list
+    ) -> list[str]:
+        """Reconcile a story's stored tasks with the configured task list.
+
+        The configured list (from the Configure/options flow) defines which
+        tasks exist, their title/description and their order. Stored tasks are
+        matched to configured ones by title (first unmatched match wins, so
+        duplicate titles keep their relative order) and keep their ``id``,
+        ``state`` and ``assigned_to``. Unmatched configured tasks are added with
+        a fresh id; stored tasks with no match are removed.
+
+        Returns:
+            The ids of the tasks that were removed.
+
+        Raises:
+            ValueError: If the story is not found.
+        """
+        removed: list[str] = []
+
+        def _apply(story_data: dict) -> None:
+            stored = list(story_data.get("tasks", []))
+            unmatched = list(stored)
+
+            max_index = -1
+            prefix = f"{story_id}_task_"
+            for task in stored:
+                task_id = task.get("id") or ""
+                if task_id.startswith(prefix):
+                    try:
+                        max_index = max(max_index, int(task_id[len(prefix) :]))
+                    except ValueError:
+                        pass
+
+            reconciled = []
+            for order, configured in enumerate(configured_tasks):
+                title = configured.get("title", "")
+                match = next((t for t in unmatched if t.get("title") == title), None)
+                if match is not None:
+                    unmatched.remove(match)
+                    task = dict(match)
+                else:
+                    max_index += 1
+                    task = {
+                        "id": f"{prefix}{max_index}",
+                        "state": configured.get("state", "todo"),
+                        "assigned_to": configured.get("assigned_to"),
+                    }
+                task["title"] = title
+                task["description"] = configured.get("description", "")
+                task["order"] = order
+                reconciled.append(task)
+
+            removed.extend(t.get("id") for t in unmatched if t.get("id"))
+            story_data["tasks"] = reconciled
+
+        await self.storage.async_mutate_story(story_id, _apply)
+        return removed
+
     async def async_validate_story_exists(self, story_id: str) -> bool:
         """Validate that a story exists.
 

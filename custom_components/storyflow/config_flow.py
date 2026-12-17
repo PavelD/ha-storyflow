@@ -200,6 +200,9 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     "story_description": story_description,
                     "story_id": story_id,
                     "tasks": tasks,
+                    # Tell async_setup_entry to reconcile stored tasks with this
+                    # list (add/remove/edit/reorder) on the reload below.
+                    "tasks_pending_sync": True,
                 }
 
                 self.hass.config_entries.async_update_entry(

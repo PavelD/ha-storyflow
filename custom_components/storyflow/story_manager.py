@@ -66,6 +66,65 @@ class StoryManager:
         await self.storage.save_story(story_id, data)
         return story_id
 
+    async def async_sync_configured_tasks(
+        self, story_id: str, configured_tasks: list
+    ) -> list[str]:
+        """Reconcile a story's stored tasks with the configured task list.
+
+        The configured list (from the Configure/options flow) defines which
+        tasks exist, their title/description and their order. Stored tasks are
+        matched to configured ones by title (first unmatched match wins, so
+        duplicate titles keep their relative order) and keep their ``id``,
+        ``state`` and ``assigned_to``. Unmatched configured tasks are added with
+        a fresh id; stored tasks with no match are removed.
+
+        Returns:
+            The ids of the tasks that were removed.
+
+        Raises:
+            ValueError: If the story is not found.
+        """
+        removed: list[str] = []
+
+        def _apply(story_data: dict) -> None:
+            stored = list(story_data.get("tasks", []))
+            unmatched = list(stored)
+
+            max_index = -1
+            prefix = f"{story_id}_task_"
+            for task in stored:
+                task_id = task.get("id") or ""
+                if task_id.startswith(prefix):
+                    try:
+                        max_index = max(max_index, int(task_id[len(prefix) :]))
+                    except ValueError:
+                        pass
+
+            reconciled = []
+            for order, configured in enumerate(configured_tasks):
+                title = configured.get("title", "")
+                match = next((t for t in unmatched if t.get("title") == title), None)
+                if match is not None:
+                    unmatched.remove(match)
+                    task = dict(match)
+                else:
+                    max_index += 1
+                    task = {
+                        "id": f"{prefix}{max_index}",
+                        "state": configured.get("state", "todo"),
+                        "assigned_to": configured.get("assigned_to"),
+                    }
+                task["title"] = title
+                task["description"] = configured.get("description", "")
+                task["order"] = order
+                reconciled.append(task)
+
+            removed.extend(t.get("id") for t in unmatched if t.get("id"))
+            story_data["tasks"] = reconciled
+
+        await self.storage.async_mutate_story(story_id, _apply)
+        return removed
+
     async def async_validate_story_exists(self, story_id: str) -> bool:
         """Validate that a story exists.
 
@@ -225,40 +284,59 @@ class StoryManager:
                 f"Invalid state '{state}'. Must be one of: {', '.join(TASK_STATES)}"
             )
 
-        # Validate story exists, then load data in a single round-trip to avoid
-        # a race condition where separate calls to async_generate_task_id and
-        # load_story could see different task lists if a concurrent add happens
-        # between them.
         await self.async_validate_story_exists(story_id)
-        story_data = await self.storage.load_story(story_id)
-        tasks = story_data.get("tasks", [])
 
-        # Derive task_id and order from the same snapshot of the task list
-        max_index = -1
-        for existing_task in tasks:
-            existing_id = existing_task.get("id", "")
-            if existing_id.startswith(f"{story_id}_task_"):
-                try:
-                    index = int(existing_id.split("_task_")[-1])
-                    max_index = max(max_index, index)
-                except ValueError:
-                    pass  # Skip malformed task IDs
-        task_id = f"{story_id}_task_{max_index + 1}"
-        order = len(tasks)  # New task goes at the end
+        task_data: dict = {}
 
-        # Create task data structure
-        task_data = {
-            "id": task_id,
-            "title": title,
-            "description": description,
-            "assigned_to": assigned_to,
-            "state": state,
-            "order": order,
-        }
+        def _apply(story_data: dict) -> None:
+            # Derive task_id and order inside the storage lock so concurrent
+            # adds can never see the same snapshot (duplicate ids/orders).
+            tasks = story_data.setdefault("tasks", [])
+            max_index = -1
+            for existing_task in tasks:
+                existing_id = existing_task.get("id", "")
+                if existing_id.startswith(f"{story_id}_task_"):
+                    try:
+                        index = int(existing_id.split("_task_")[-1])
+                        max_index = max(max_index, index)
+                    except ValueError:
+                        pass  # Skip malformed task IDs
+            # New task goes at the end. Use max(order)+1 rather than len(tasks)
+            # so gaps left by deleted tasks never cause shared orders.
+            existing_orders = [
+                t["order"] for t in tasks if isinstance(t.get("order"), int)
+            ]
+            order = max(existing_orders) + 1 if existing_orders else len(tasks)
+            task_data.update(
+                {
+                    "id": f"{story_id}_task_{max_index + 1}",
+                    "title": title,
+                    "description": description,
+                    "assigned_to": assigned_to,
+                    "state": state,
+                    "order": order,
+                }
+            )
+            tasks.append(dict(task_data))
 
-        # Add task to storage
-        await self.storage.async_add_task(story_id, task_data)
+            # Normalize orders to 0..n-1 in the same atomic write as the add, so
+            # no separate post-commit storage operation is needed (a failure
+            # there would report an error although the task already exists).
+            ordered = [
+                t
+                for _, t in sorted(
+                    enumerate(tasks),
+                    key=lambda it: (it[1].get("order", it[0]), it[0]),
+                )
+            ]
+            for position, task in enumerate(ordered):
+                task["order"] = position
+            story_data["tasks"] = ordered
+            task_data["order"] = next(
+                t["order"] for t in ordered if t.get("id") == task_data["id"]
+            )
 
+        await self.storage.async_mutate_story(story_id, _apply)
         return task_data
 
     async def async_delete_task(self, story_id: str, task_id: str) -> None:

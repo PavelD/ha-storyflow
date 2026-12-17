@@ -3,27 +3,31 @@
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .services import async_setup_services, async_unload_services
 from .storage_handler import StorageHandler
 from .story_manager import StoryManager
+from .task_entity import find_task_entity, get_task_unique_id, task_key
 
-PLATFORMS = ["sensor", "select"]
+PLATFORMS = ["sensor", "select", "text", "button"]
 
 
-def get_task_entity(hass: HomeAssistant, task_id: str):
+def get_task_entity(hass: HomeAssistant, task_id: str, story_id: str | None = None):
     """
     Find a task entity by task_id.
 
     Args:
         hass: Home Assistant instance
-        task_id: Unique task identifier
+        task_id: Task identifier (unique within a story)
+        story_id: Story the task belongs to; required to disambiguate when the
+            same task ID exists in several stories
 
     Returns:
         TaskEntity if found, None otherwise
     """
-    return hass.data[DOMAIN]["task_entities"].get(task_id)
+    return find_task_entity(hass, task_id, story_id)
 
 
 # Integration can only be configured via config flow, not YAML
@@ -37,7 +41,7 @@ async def async_setup(hass: HomeAssistant, config: dict):
         DOMAIN,
         {
             "service_ref_count": 0,
-            "task_entities": {},  # {task_id: TaskEntity}
+            "task_entities": {},  # {(story_id, task_id): TaskEntity}
             "entries": {},  # {entry_id: {"manager": ..., "storage": ...}}
         },
     )
@@ -59,6 +63,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         story_desc = entry.data.get("story_description", "")
         tasks = entry.data.get("tasks", [])
         await manager.create_story(story_name, story_desc, tasks)
+    else:
+        # Storage is the authoritative source for the description. The entry's
+        # ``story_description`` is only a mirror (kept for the Configure form),
+        # so it must never overwrite storage on a plain startup: if HA stopped
+        # after the text entity saved to storage but before it updated the
+        # entry, the entry holds a stale value. Only the options flow (which
+        # sets ``tasks_pending_sync``) is allowed to push a new description.
+        if entry.data.get("tasks_pending_sync"):
+            story_desc = entry.data.get("story_description")
+            stored = await storage.load_story(story_id)
+            if story_desc is not None and stored.get("description") != story_desc:
+                await storage.async_update_story(story_id, {"description": story_desc})
+
+        # Propagate task additions/removals/edits/reordering made through the
+        # options flow. Only done when the options flow flagged a pending change
+        # so tasks added at runtime via services are not discarded on reload.
+        if entry.data.get("tasks_pending_sync"):
+            removed_ids = await manager.async_sync_configured_tasks(
+                story_id, entry.data.get("tasks", [])
+            )
+            entity_reg = er.async_get(hass)
+            for task_id in removed_ids:
+                unique_id = get_task_unique_id(task_id)
+                for platform in ("select", "sensor"):
+                    ha_entity_id = entity_reg.async_get_entity_id(
+                        platform, DOMAIN, unique_id
+                    )
+                    if ha_entity_id:
+                        entity_reg.async_remove(ha_entity_id)
+            hass.config_entries.async_update_entry(
+                entry,
+                data={k: v for k, v in entry.data.items() if k != "tasks_pending_sync"},
+            )
 
     # Store manager and storage in hass.data under the dedicated "entries" key
     hass.data[DOMAIN].setdefault("entries", {})
@@ -85,10 +122,19 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         story_id = story_name.lower().replace(" ", "_")
 
     # Remove task entities from the lookup registry
+    # (task ids come from storage and may differ from the configured index)
+    task_entities = hass.data[DOMAIN].setdefault("task_entities", {})
     tasks = entry.data.get("tasks", [])
-    for idx in range(len(tasks)):
-        task_id = f"{story_id}_task_{idx}"
-        hass.data[DOMAIN]["task_entities"].pop(task_id, None)
+    stale_keys = {
+        task_key(story_id, f"{story_id}_task_{idx}") for idx in range(len(tasks))
+    }
+    stale_keys.update(
+        key
+        for key, entity in list(task_entities.items())
+        if getattr(entity, "story_id", None) == story_id
+    )
+    for key in stale_keys:
+        task_entities.pop(key, None)
 
     # Unload services
     await async_unload_services(hass)

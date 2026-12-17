@@ -3,6 +3,7 @@
 import logging
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 
 from .const import DOMAIN, TASK_STATES
@@ -18,6 +19,32 @@ def get_task_unique_id(task_id: str) -> str:
     changes – all callers stay in sync automatically.
     """
     return f"{DOMAIN}_{task_id}"
+
+
+def task_key(story_id: str, task_id: str) -> tuple[str, str]:
+    """Key of a task in the live task-entity registry.
+
+    Task IDs are only unique within a story, so the registry is keyed by
+    (story_id, task_id).
+    """
+    return (story_id, task_id)
+
+
+def find_task_entity(hass, task_id: str, story_id: str | None = None):
+    """Look up a live TaskEntity.
+
+    With ``story_id`` the lookup is exact. Without it, the task ID must match
+    exactly one story; an ambiguous ID raises HomeAssistantError.
+    """
+    registry = hass.data[DOMAIN].get("task_entities", {})
+    if story_id is not None:
+        return registry.get(task_key(story_id, task_id))
+    matches = [e for (_, tid), e in registry.items() if tid == task_id]
+    if len(matches) > 1:
+        raise HomeAssistantError(
+            f"Task ID '{task_id}' exists in several stories; specify story_id"
+        )
+    return matches[0] if matches else None
 
 
 class TaskEntity(SelectEntity):
@@ -59,7 +86,11 @@ class TaskEntity(SelectEntity):
     @property
     def name(self) -> str:
         """Return the name of the task."""
-        return f"{self.story_name}: {self.title}"
+        # The device page sorts entities alphabetically by name, so a
+        # zero-padded position prefix keeps the configured task order.
+        if self.order is None:
+            return f"{self.story_name}: {self.title}"
+        return f"{self.story_name}: {self.order + 1:02d} {self.title}"
 
     @property
     def icon(self) -> str:

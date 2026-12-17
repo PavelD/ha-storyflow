@@ -17,7 +17,7 @@ from custom_components.storyflow.services import (
 )
 from custom_components.storyflow.const import DOMAIN, TASK_STATES
 from custom_components.storyflow.exceptions import TaskNotFoundError
-from custom_components.storyflow.task_entity import get_task_unique_id
+from custom_components.storyflow.task_entity import TaskEntity, get_task_unique_id
 
 
 @pytest.fixture
@@ -80,7 +80,7 @@ async def test_set_task_state_updates_entity(hass: HomeAssistant, mock_task_enti
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {"test_task_1": mock_task_entity},
+        "task_entities": {("test_story", "test_task_1"): mock_task_entity},
         "progress_entities": {"test_story": mock_progress},
         "entries": {
             "entry1": {
@@ -137,7 +137,7 @@ async def test_set_task_state_refreshes_progress_entity(hass: HomeAssistant):
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: task_entity},
+        "task_entities": {(story_id, task_id): task_entity},
         "progress_entities": {story_id: mock_progress},
         "entries": {"entry1": {"manager": AsyncMock(), "storage": mock_storage}},
     }
@@ -181,7 +181,7 @@ async def test_set_task_state_storage_failure(hass: HomeAssistant, mock_task_ent
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {"test_task_1": mock_task_entity},
+        "task_entities": {("test_story", "test_task_1"): mock_task_entity},
         "progress_entities": {},
         "entries": {},
     }
@@ -201,7 +201,7 @@ async def test_set_task_state_all_valid_states(hass: HomeAssistant, mock_task_en
     mock_storage = _make_mock_storage_for_story("test_story", [])
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {"test_task_1": mock_task_entity},
+        "task_entities": {("test_story", "test_task_1"): mock_task_entity},
         "progress_entities": {},
         "entries": {"entry1": {"manager": AsyncMock(), "storage": mock_storage}},
     }
@@ -242,8 +242,8 @@ async def test_set_task_state_multiple_stories(hass: HomeAssistant, mock_task_en
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
         "task_entities": {
-            "story1_task_0": task1,
-            "story2_task_0": task2,
+            ("story1", "story1_task_0"): task1,
+            ("story2", "story2_task_0"): task2,
         },
         "progress_entities": {},
         "entries": {
@@ -280,7 +280,7 @@ async def test_set_task_state_logging(hass: HomeAssistant, mock_task_entity):
     mock_storage = _make_mock_storage_for_story("test_story", [])
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {"test_task_1": mock_task_entity},
+        "task_entities": {("test_story", "test_task_1"): mock_task_entity},
         "progress_entities": {},
         "entries": {"entry1": {"manager": AsyncMock(), "storage": mock_storage}},
     }
@@ -351,7 +351,7 @@ async def test_assign_task_updates_entity(hass: HomeAssistant, mock_task_entity)
     # Setup
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {"test_task_1": mock_task_entity},
+        "task_entities": {("test_story", "test_task_1"): mock_task_entity},
     }
     await async_setup_services(hass)
 
@@ -372,7 +372,7 @@ async def test_assign_task_unassign(hass: HomeAssistant, mock_task_entity):
     # Setup
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {"test_task_1": mock_task_entity},
+        "task_entities": {("test_story", "test_task_1"): mock_task_entity},
     }
     await async_setup_services(hass)
 
@@ -411,7 +411,7 @@ async def test_assign_task_storage_failure(hass: HomeAssistant, mock_task_entity
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {"test_task_1": mock_task_entity},
+        "task_entities": {("test_story", "test_task_1"): mock_task_entity},
     }
     await async_setup_services(hass)
 
@@ -471,8 +471,8 @@ async def test_assign_task_multiple_stories(hass: HomeAssistant):
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
         "task_entities": {
-            "story1_task_0": task1,
-            "story2_task_0": task2,
+            ("story1", "story1_task_0"): task1,
+            ("story2", "story2_task_0"): task2,
         },
     }
     await async_setup_services(hass)
@@ -503,7 +503,7 @@ async def test_assign_task_logging(hass: HomeAssistant, mock_task_entity):
     """Test that assign_task logs appropriately."""
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {"test_task_1": mock_task_entity},
+        "task_entities": {("test_story", "test_task_1"): mock_task_entity},
     }
     await async_setup_services(hass)
 
@@ -847,7 +847,7 @@ async def test_add_task_success_creates_entity(
 
     # Verify entity was registered
     assert len(add_entities_calls) == 1
-    assert "kitchen_task_1" in hass.data[DOMAIN]["task_entities"]
+    assert ("kitchen", "kitchen_task_1") in hass.data[DOMAIN]["task_entities"]
 
 
 async def test_add_task_success_updates_progress(
@@ -1063,6 +1063,12 @@ def mock_delete_storage():
     storage = MagicMock()
     storage.async_story_exists = AsyncMock(return_value=True)
     storage.load_story = AsyncMock(return_value={"tasks": []})
+
+    async def _mutate(story_id, mutator):
+        # async_normalize_order mutates the story after a delete
+        return mutator(await storage.load_story(story_id))
+
+    storage.async_mutate_story = AsyncMock(side_effect=_mutate)
     return storage
 
 
@@ -1104,7 +1110,7 @@ async def test_delete_task_calls_manager(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_delete},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_delete},
         "progress_entities": {},
         "entries": {
             "entry_data": {
@@ -1138,7 +1144,7 @@ async def test_delete_task_removes_from_task_entities(
 ):
     """Test delete_task removes the task from the task_entities registry."""
     task_id = "kitchen_task_0"
-    task_entities = {task_id: mock_task_entity_for_delete}
+    task_entities = {("kitchen", task_id): mock_task_entity_for_delete}
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
@@ -1166,7 +1172,7 @@ async def test_delete_task_removes_from_task_entities(
         )
 
     # Task must be removed from the registry
-    assert task_id not in hass.data[DOMAIN]["task_entities"]
+    assert ("kitchen", task_id) not in hass.data[DOMAIN]["task_entities"]
 
 
 async def test_delete_task_removes_entity_from_registry(
@@ -1181,7 +1187,7 @@ async def test_delete_task_removes_entity_from_registry(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_delete},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_delete},
         "progress_entities": {},
         "entries": {
             "entry_data": {
@@ -1233,7 +1239,7 @@ async def test_delete_task_updates_progress_entity(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_delete},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_delete},
         "progress_entities": {"kitchen": mock_progress},
         "entries": {
             "entry_data": {
@@ -1272,7 +1278,7 @@ async def test_delete_task_no_progress_entity_no_error(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_delete},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_delete},
         "progress_entities": {},  # No progress entity for this story
         "entries": {
             "entry_data": {
@@ -1317,7 +1323,7 @@ async def test_delete_task_story_not_found(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_delete},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_delete},
         "progress_entities": {},
         "entries": {
             "entry_data": {
@@ -1340,7 +1346,10 @@ async def test_delete_task_story_not_found(
         )
 
     # Task must still be present in the registry (nothing was deleted)
-    assert hass.data[DOMAIN]["task_entities"][task_id] is mock_task_entity_for_delete
+    assert (
+        hass.data[DOMAIN]["task_entities"][("kitchen", task_id)]
+        is mock_task_entity_for_delete
+    )
     mock_delete_manager.async_delete_task.assert_not_called()
 
 
@@ -1376,7 +1385,7 @@ async def test_delete_task_manager_failure_propagates(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_delete},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_delete},
         "progress_entities": {},
         "entries": {
             "entry_data": {
@@ -1468,7 +1477,7 @@ async def test_update_task_title_only(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_update},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_update},
         "entries": {
             "entry_data": {
                 "manager": mock_update_manager,
@@ -1504,7 +1513,7 @@ async def test_update_task_description_only(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_update},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_update},
         "entries": {
             "entry_data": {
                 "manager": mock_update_manager,
@@ -1540,7 +1549,7 @@ async def test_update_task_both_fields(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_update},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_update},
         "entries": {
             "entry_data": {
                 "manager": mock_update_manager,
@@ -1584,7 +1593,7 @@ async def test_update_task_no_fields_raises(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_update},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_update},
         "entries": {
             "entry_data": {
                 "manager": mock_update_manager,
@@ -1627,7 +1636,7 @@ async def test_update_task_story_not_found(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_update},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_update},
         "entries": {
             "entry_data": {
                 "manager": mock_update_manager,
@@ -1684,7 +1693,7 @@ async def test_update_task_storage_failure_propagates(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_update},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_update},
         "entries": {
             "entry_data": {
                 "manager": mock_update_manager,
@@ -1731,7 +1740,7 @@ async def test_update_task_entity_state_reflects_update(
 
     hass.data[DOMAIN] = {
         "service_ref_count": 0,
-        "task_entities": {task_id: mock_task_entity_for_update},
+        "task_entities": {("kitchen", task_id): mock_task_entity_for_update},
         "entries": {
             "entry_data": {
                 "manager": mock_update_manager,
@@ -1851,7 +1860,9 @@ async def test_clone_story_success(hass: HomeAssistant):
     # select_add called once with [task_entity]
     mock_select_add.assert_called_once()
     task_entities_added = mock_select_add.call_args[0][0]
-    assert len(task_entities_added) == 1
+    # One TaskEntity per cloned task plus the move selector
+    assert len(task_entities_added) == 2
+    assert sum(isinstance(e, TaskEntity) for e in task_entities_added) == 1
 
     cloned_story_id = "kitchen_copy"
 
@@ -1862,8 +1873,9 @@ async def test_clone_story_success(hass: HomeAssistant):
 
     # Verify task_entities registry is populated for the cloned task
     cloned_task_id = "kitchen_copy_task_0"
-    assert cloned_task_id in hass.data[DOMAIN]["task_entities"]
-    cloned_task = hass.data[DOMAIN]["task_entities"][cloned_task_id]
+    cloned_key = (cloned_story_id, cloned_task_id)
+    assert cloned_key in hass.data[DOMAIN]["task_entities"]
+    cloned_task = hass.data[DOMAIN]["task_entities"][cloned_key]
     assert cloned_task.story_id == cloned_story_id
     assert cloned_task.title == "Paint"
     # Tasks are reset to todo on clone

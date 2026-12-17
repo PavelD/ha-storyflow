@@ -1,11 +1,14 @@
 """Select platform for StoryFlow — registers task entities."""
 
+from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .task_entity import TaskEntity
+from .reorder import get_selected_task_id, get_story_task_entities, task_label
+from .task_entity import TaskEntity, task_key
 
 
 async def async_setup_entry(
@@ -60,7 +63,70 @@ async def async_setup_entry(
         entities.append(task_entity)
 
         # Register in the global task lookup used by services
-        hass.data[DOMAIN]["task_entities"][task_id] = task_entity
+        hass.data[DOMAIN]["task_entities"][task_key(story_id, task_id)] = task_entity
+
+    # One selector per story: choose which task the Move up/down buttons act on
+    move_selector = MoveTaskSelect(story_id, story_name)
+    hass.data[DOMAIN].setdefault("move_selectors", {})[story_id] = move_selector
+    entities.append(move_selector)
 
     async_add_entities(entities)
     return True
+
+
+class MoveTaskSelect(SelectEntity):
+    """Selects the task that the story's Move up/down buttons will move."""
+
+    _attr_icon = "mdi:swap-vertical"
+
+    def __init__(self, story_id, story_name):
+        """Initialize the selector."""
+        self.story_id = story_id
+        self.story_name = story_name or story_id
+
+    @property
+    def unique_id(self) -> str:
+        """Return unique ID."""
+        return f"{DOMAIN}_{self.story_id}_move_task"
+
+    @property
+    def name(self) -> str:
+        """Return the name."""
+        return f"{self.story_name} Task to move"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Attach to the story device."""
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.story_id)},
+            name=self.story_name,
+            manufacturer="StoryFlow",
+            model="Story",
+        )
+
+    @property
+    def options(self) -> list[str]:
+        """Return the tasks in their current order."""
+        return [
+            task_label(e) for e in get_story_task_entities(self.hass, self.story_id)
+        ]
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the currently selected task label."""
+        task_id = get_selected_task_id(self.hass, self.story_id)
+        for entity in get_story_task_entities(self.hass, self.story_id):
+            if entity.task_id == task_id:
+                return task_label(entity)
+        return None
+
+    async def async_select_option(self, option: str) -> None:
+        """Remember which task should be moved."""
+        for entity in get_story_task_entities(self.hass, self.story_id):
+            if task_label(entity) == option:
+                self.hass.data[DOMAIN].setdefault("selected_task", {})[
+                    self.story_id
+                ] = entity.task_id
+                self.async_write_ha_state()
+                return
+        raise ValueError(f"Unknown task '{option}'")

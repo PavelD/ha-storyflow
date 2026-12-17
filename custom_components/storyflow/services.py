@@ -10,8 +10,11 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN, TASK_STATES
 from .exceptions import TaskNotFoundError
+from .button import MoveTaskButton
+from .reorder import async_normalize_order
+from .select import MoveTaskSelect
 from .story_progress_entity import StoryProgressEntity
-from .task_entity import TaskEntity, get_task_unique_id
+from .task_entity import TaskEntity, find_task_entity, get_task_unique_id, task_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,6 +28,7 @@ SERVICE_CLONE_STORY = "clone_story"
 SET_STATE_SCHEMA = vol.Schema(
     {
         vol.Required("task_id"): cv.string,
+        vol.Optional("story_id"): cv.string,
         vol.Required("new_state"): vol.In(TASK_STATES),
     }
 )
@@ -32,6 +36,7 @@ SET_STATE_SCHEMA = vol.Schema(
 ASSIGN_SCHEMA = vol.Schema(
     {
         vol.Required("task_id"): cv.string,
+        vol.Optional("story_id"): cv.string,
         vol.Optional("person_id"): cv.string,
     }
 )
@@ -49,12 +54,14 @@ ADD_TASK_SCHEMA = vol.Schema(
 DELETE_TASK_SCHEMA = vol.Schema(
     {
         vol.Required("task_id"): cv.string,
+        vol.Optional("story_id"): cv.string,
     }
 )
 
 UPDATE_TASK_SCHEMA = vol.Schema(
     {
         vol.Required("task_id"): cv.string,
+        vol.Optional("story_id"): cv.string,
         vol.Optional("title"): cv.string,
         vol.Optional("description"): cv.string,
     }
@@ -129,7 +136,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             )
 
             # Find task entity from the registry
-            task_entity = hass.data[DOMAIN].get("task_entities", {}).get(task_id)
+            task_entity = find_task_entity(hass, task_id, call.data.get("story_id"))
             if task_entity is None:
                 _LOGGER.error("Task '%s' not found", task_id)
                 raise TaskNotFoundError(task_id)
@@ -160,7 +167,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             _LOGGER.debug("Service call: assign_task for %s to %s", task_id, person_id)
 
             # Find task entity from the registry
-            task_entity = hass.data[DOMAIN].get("task_entities", {}).get(task_id)
+            task_entity = find_task_entity(hass, task_id, call.data.get("story_id"))
             if task_entity is None:
                 _LOGGER.error("Task '%s' not found", task_id)
                 raise TaskNotFoundError(task_id)
@@ -212,10 +219,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 _LOGGER.debug("Created task data with ID: %s", task_id)
 
                 # Retrieve story title for human-readable entity naming
-                story_data = await storage_handler.load_story(story_id)
-                story_title = (
-                    story_data.get("title", story_id) if story_data else story_id
-                )
+                story_title = story_id
+                try:
+                    story_data = await storage_handler.load_story(story_id)
+                    if story_data:
+                        story_title = story_data.get("title", story_id)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "Could not load title of story %s: %s", story_id, err
+                    )
 
                 # Create new TaskEntity (inject progress_entity for UI refresh)
                 progress_entity = (
@@ -239,10 +251,23 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 async_add_entities([task_entity])
 
                 # Add entity to entity lookup registry
-                hass.data[DOMAIN]["task_entities"][task_id] = task_entity
+                hass.data[DOMAIN]["task_entities"][
+                    task_key(story_id, task_id)
+                ] = task_entity
 
-                # Update progress entity
-                await _refresh_progress_entity(hass, story_id, storage_handler)
+                # Orders were already normalized atomically with the add. The
+                # task is committed, so refreshing is best-effort: a failure
+                # here must not report the call as failed (inviting a retry
+                # that would create a duplicate task).
+                try:
+                    await _refresh_progress_entity(hass, story_id, storage_handler)
+                    await async_normalize_order(hass, storage_handler, story_id)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning(
+                        "Task %s was added but refreshing entities failed: %s",
+                        task_id,
+                        err,
+                    )
 
                 _LOGGER.info(
                     "Successfully added task '%s' (ID: %s) to story '%s'",
@@ -262,7 +287,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             _LOGGER.debug("Service call: delete_task for %s", task_id)
 
             # Find task entity from the registry
-            task_entity = hass.data[DOMAIN].get("task_entities", {}).get(task_id)
+            task_entity = find_task_entity(hass, task_id, call.data.get("story_id"))
             if task_entity is None:
                 _LOGGER.error("Task '%s' not found", task_id)
                 raise TaskNotFoundError(task_id)
@@ -298,10 +323,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                     )
 
                 # Remove from task_entities lookup registry
-                hass.data[DOMAIN]["task_entities"].pop(task_id, None)
+                hass.data[DOMAIN]["task_entities"].pop(
+                    task_key(story_id, task_id), None
+                )
 
                 # Update progress entity to recalculate stats
                 await _refresh_progress_entity(hass, story_id, storage_handler)
+
+                # Close the gap left by the deleted task and refresh names/selector
+                await async_normalize_order(hass, storage_handler, story_id)
 
                 _LOGGER.info(
                     "Successfully deleted task '%s' from story '%s'",
@@ -322,7 +352,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             _LOGGER.debug("Service call: update_task for %s", task_id)
 
             # Find task entity from the registry
-            task_entity = hass.data[DOMAIN].get("task_entities", {}).get(task_id)
+            task_entity = find_task_entity(hass, task_id, call.data.get("story_id"))
             if task_entity is None:
                 _LOGGER.error("Task '%s' not found", task_id)
                 raise TaskNotFoundError(task_id)
@@ -425,12 +455,45 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                         progress_entity=progress_entity,
                     )
                     task_entities.append(task_entity)
-                    hass.data[DOMAIN]["task_entities"][task_data["id"]] = task_entity
+                    hass.data[DOMAIN]["task_entities"][
+                        task_key(new_story_id, task_data["id"])
+                    ] = task_entity
 
                 # Register the select callback so add_task works on the cloned story
                 hass.data[DOMAIN]["select_callbacks"][new_story_id] = select_add
                 hass.data[DOMAIN]["sensor_callbacks"][new_story_id] = sensor_add
-                select_add(task_entities)
+
+                # Move selector → select platform (device-page reorder control)
+                move_selector = MoveTaskSelect(new_story_id, cloned_story_name)
+                hass.data[DOMAIN].setdefault("move_selectors", {})[
+                    new_story_id
+                ] = move_selector
+                select_add([*task_entities, move_selector])
+
+                # Move up/down buttons → button platform
+                button_add = hass.data[DOMAIN].get("button_callbacks", {}).get(story_id)
+                if button_add is None:
+                    _LOGGER.warning(
+                        "Button callback missing for story '%s'; move buttons for "
+                        "cloned story '%s' will appear after reload",
+                        story_id,
+                        new_story_id,
+                    )
+                else:
+                    hass.data[DOMAIN]["button_callbacks"][new_story_id] = button_add
+                    button_add(
+                        [
+                            MoveTaskButton(
+                                new_story_id, cloned_story_name, storage_handler, "up"
+                            ),
+                            MoveTaskButton(
+                                new_story_id,
+                                cloned_story_name,
+                                storage_handler,
+                                "down",
+                            ),
+                        ]
+                    )
 
             _LOGGER.info(
                 "Successfully cloned story '%s' → '%s'",

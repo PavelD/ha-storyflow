@@ -3,6 +3,7 @@
 from homeassistant.components.text import TextEntity, TextMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -68,6 +69,21 @@ class StoryDescriptionEntity(TextEntity):
     async def async_set_value(self, value: str) -> None:
         """Persist a new description."""
         value = value.strip()
+
+        # The entity only exposes the first MAX_STATE_LENGTH characters. If the
+        # stored description is longer, saving what the entity submitted would
+        # silently destroy the remainder, so never overwrite it from here.
+        if len(self.description) > MAX_STATE_LENGTH:
+            if value == self.description[:MAX_STATE_LENGTH].strip():
+                # Unchanged truncated view: nothing to persist.
+                return
+            raise ServiceValidationError(
+                "This description is longer than "
+                f"{MAX_STATE_LENGTH} characters and cannot be edited through "
+                "the text entity without losing text. Edit it in the "
+                "integration's Configure form instead."
+            )
+
         await self._storage.async_update_story(self.story_id, {"description": value})
         self.description = value
 

@@ -81,14 +81,15 @@ def _parse_tasks_raw(tasks_raw: str, existing_tasks: list | None = None) -> list
         desc = _unescape(after.strip()) if after is not None else ""
 
         existing = existing_by_title.get(task_title)
-        tasks.append(
-            {
-                "title": task_title,
-                "description": desc,
-                "state": existing["state"] if existing else "todo",
-                "assigned_to": existing["assigned_to"] if existing else None,
-            }
-        )
+        task = {
+            "title": task_title,
+            "description": desc,
+            "state": existing["state"] if existing else "todo",
+            "assigned_to": existing["assigned_to"] if existing else None,
+            # The line position in tasks_raw defines the order
+            "order": len(tasks),
+        }
+        tasks.append(task)
     return tasks
 
 

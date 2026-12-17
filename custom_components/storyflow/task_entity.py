@@ -59,7 +59,11 @@ class TaskEntity(SelectEntity):
     @property
     def name(self) -> str:
         """Return the name of the task."""
-        return f"{self.story_name}: {self.title}"
+        # The device page sorts entities alphabetically by name, so a
+        # zero-padded position prefix keeps the configured task order.
+        if self.order is None:
+            return f"{self.story_name}: {self.title}"
+        return f"{self.story_name}: {self.order + 1:02d} {self.title}"
 
     @property
     def icon(self) -> str:

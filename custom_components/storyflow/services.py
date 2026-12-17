@@ -10,6 +10,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN, TASK_STATES
 from .exceptions import TaskNotFoundError
+from .reorder import async_normalize_order
 from .story_progress_entity import StoryProgressEntity
 from .task_entity import TaskEntity, get_task_unique_id
 
@@ -244,6 +245,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 # Update progress entity
                 await _refresh_progress_entity(hass, story_id, storage_handler)
 
+                # Keep orders contiguous and refresh the 'task to move' selector
+                await async_normalize_order(hass, storage_handler, story_id)
+
                 _LOGGER.info(
                     "Successfully added task '%s' (ID: %s) to story '%s'",
                     title,
@@ -302,6 +306,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
                 # Update progress entity to recalculate stats
                 await _refresh_progress_entity(hass, story_id, storage_handler)
+
+                # Close the gap left by the deleted task and refresh names/selector
+                await async_normalize_order(hass, storage_handler, story_id)
 
                 _LOGGER.info(
                     "Successfully deleted task '%s' from story '%s'",

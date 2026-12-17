@@ -79,8 +79,12 @@ async def test_select_setup_entry_loads_tasks_from_storage():
 
     assert result is True
     storage.load_story.assert_called_once_with("story-1")
-    # Two entities (one per task) should be registered
-    added = async_add_entities.call_args[0][0]
+    # Two task entities plus the "task to move" selector should be registered
+    added = [
+        e
+        for e in async_add_entities.call_args[0][0]
+        if isinstance(e, TaskEntity)
+    ]
     assert len(added) == 2
     task_ids = {e.task_id for e in added}
     assert task_ids == {"task-1", "task-2"}
@@ -99,7 +103,11 @@ async def test_select_setup_entry_falls_back_to_entry_data_when_storage_empty():
     result = await async_setup_entry(hass, entry, async_add_entities)
 
     assert result is True
-    added = async_add_entities.call_args[0][0]
+    added = [
+        e
+        for e in async_add_entities.call_args[0][0]
+        if isinstance(e, TaskEntity)
+    ]
     assert len(added) == 1
     assert added[0].task_id == "entry-task-1"
 
@@ -118,7 +126,11 @@ async def test_select_setup_entry_handles_legacy_tasks_without_id():
 
     await async_setup_entry(hass, entry, async_add_entities)
 
-    added = async_add_entities.call_args[0][0]
+    added = [
+        e
+        for e in async_add_entities.call_args[0][0]
+        if isinstance(e, TaskEntity)
+    ]
     assert len(added) == 2
     # Every entity must have a non-empty task_id
     for entity in added:

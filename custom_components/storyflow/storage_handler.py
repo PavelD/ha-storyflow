@@ -53,6 +53,19 @@ class StorageHandler:
         story_data = await self.load_story(story_id)
         return story_data is not None
 
+    async def async_update_story(self, story_id: str, updates: dict) -> None:
+        """Update top-level story fields (e.g. title, description).
+
+        Raises:
+            ValueError: If story not found
+        """
+        story_data = await self.load_story(story_id)
+        if not story_data:
+            raise ValueError(f"Story '{story_id}' not found")
+
+        story_data.update(updates)
+        await self.save_story(story_id, story_data)
+
     async def async_get_task(self, story_id: str, task_id: str) -> dict | None:
         """Get a specific task from a story.
 

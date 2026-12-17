@@ -9,7 +9,7 @@ from .services import async_setup_services, async_unload_services
 from .storage_handler import StorageHandler
 from .story_manager import StoryManager
 
-PLATFORMS = ["sensor", "select"]
+PLATFORMS = ["sensor", "select", "text"]
 
 
 def get_task_entity(hass: HomeAssistant, task_id: str):
@@ -59,6 +59,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         story_desc = entry.data.get("story_description", "")
         tasks = entry.data.get("tasks", [])
         await manager.create_story(story_name, story_desc, tasks)
+    else:
+        # Propagate description edits made through the options flow
+        story_desc = entry.data.get("story_description")
+        stored = await storage.load_story(story_id)
+        if story_desc is not None and stored.get("description") != story_desc:
+            await storage.async_update_story(story_id, {"description": story_desc})
 
     # Store manager and storage in hass.data under the dedicated "entries" key
     hass.data[DOMAIN].setdefault("entries", {})

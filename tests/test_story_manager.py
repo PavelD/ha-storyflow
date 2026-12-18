@@ -1169,3 +1169,20 @@ async def test_sync_configured_tasks_reconciles(story_manager, mock_storage):
     assert story["tasks"][1]["id"] == "s_task_0"
     assert story["tasks"][1]["state"] == "done"
     assert story["tasks"][1]["description"] == "edited"
+
+
+@pytest.mark.asyncio
+async def test_clone_story_records_source(story_manager, mock_storage):
+    """Clones remember their source so they can be deleted with it."""
+    mock_storage.async_story_exists.side_effect = [True, False]
+    mock_storage.load_story.return_value = {
+        "title": "Kitchen",
+        "description": "",
+        "tasks": [],
+    }
+    mock_storage.save_story.return_value = None
+
+    result = await story_manager.async_clone_story("kitchen", "Kitchen Copy")
+
+    assert result["story_data"]["cloned_from"] == "kitchen"
+    assert mock_storage.save_story.call_args[0][1]["cloned_from"] == "kitchen"

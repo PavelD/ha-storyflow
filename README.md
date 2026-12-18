@@ -508,7 +508,6 @@ pytest --cov=custom_components.storyflow
 Beyond the core features, we envision:
 - 📅 Calendar integration for due dates
 - 🔔 Smart notifications based on task priority
-- 📱 Mobile app integration
 - 🎯 Sprint planning and velocity tracking
 - 👥 Multi-user collaboration features
 - 📊 Advanced analytics and reporting

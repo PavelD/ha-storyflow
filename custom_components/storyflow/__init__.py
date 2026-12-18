@@ -113,6 +113,53 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the stored story when its config entry is removed.
+
+    Without this, recreating a story with the same name finds the old data in
+    storage and reuses it (old description, tasks) instead of saving the new one.
+    """
+    storage = StorageHandler(hass)
+    story_id = entry.data.get("story_id")
+    if story_id is None:
+        story_id = StoryManager(storage, hass).generate_story_id(
+            entry.data.get("story_name", "")
+        )
+
+    # Keep the data if another remaining entry still uses the same story
+    for other in hass.config_entries.async_entries(DOMAIN):
+        if other.entry_id == entry.entry_id:
+            continue
+        other_id = other.data.get("story_id") or StoryManager(
+            storage, hass
+        ).generate_story_id(other.data.get("story_name", ""))
+        if other_id == story_id:
+            return
+
+    # Also removes stories cloned from this one via the clone_story service:
+    # they have no config entry of their own, so nothing else would delete them.
+    removed_ids = await storage.async_delete_story_with_clones(story_id)
+
+    # Drop in-memory references of the removed clones (the entry's own story is
+    # handled by async_unload_entry, which runs before removal).
+    domain_data = hass.data.get(DOMAIN, {})
+    removed_set = set(removed_ids)
+    for key in (
+        "progress_entities",
+        "move_selectors",
+        "select_callbacks",
+        "sensor_callbacks",
+        "button_callbacks",
+    ):
+        bucket = domain_data.get(key, {})
+        for sid in removed_set:
+            bucket.pop(sid, None)
+    task_entities = domain_data.get("task_entities", {})
+    for task_k, entity in list(task_entities.items()):
+        if getattr(entity, "story_id", None) in removed_set:
+            task_entities.pop(task_k, None)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     # Get story_id to clean up task entities

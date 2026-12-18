@@ -415,3 +415,77 @@ async def test_async_delete_last_task(storage_handler):
     # Verify task list is now empty
     saved_data = storage_handler.store.async_save.call_args[0][0]
     assert len(saved_data["single_task_story"]["tasks"]) == 0
+
+
+@pytest.mark.asyncio
+async def test_async_delete_story_removes_only_that_story(
+    storage_handler, sample_storage_data
+):
+    """Deleting a story removes it from storage and keeps the others."""
+    storage_handler.store.async_load.return_value = sample_storage_data
+
+    result = await storage_handler.async_delete_story("test_story")
+
+    assert result is True
+    saved_data = storage_handler.store.async_save.call_args[0][0]
+    assert "test_story" not in saved_data
+    assert "another_story" in saved_data
+
+
+@pytest.mark.asyncio
+async def test_async_delete_story_missing_does_not_save(
+    storage_handler, sample_storage_data
+):
+    """Deleting an unknown story returns False and does not write."""
+    storage_handler.store.async_load.return_value = sample_storage_data
+
+    result = await storage_handler.async_delete_story("missing")
+
+    assert result is False
+    storage_handler.store.async_save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_async_delete_story_empty_storage(storage_handler):
+    """Deleting from empty (None) storage is safe."""
+    storage_handler.store.async_load.return_value = None
+
+    assert await storage_handler.async_delete_story("x") is False
+    storage_handler.store.async_save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_async_delete_story_with_clones_removes_clone_tree(storage_handler):
+    """Deleting a story also removes direct and nested clones, not unrelated ones."""
+    storage_handler.store.async_load.return_value = {
+        "kitchen": {"title": "Kitchen", "tasks": []},
+        "kitchen_copy": {
+            "title": "Kitchen Copy",
+            "tasks": [],
+            "cloned_from": "kitchen",
+        },
+        "kitchen_copy_2": {
+            "title": "Kitchen Copy 2",
+            "tasks": [],
+            "cloned_from": "kitchen_copy",
+        },
+        "garage": {"title": "Garage", "tasks": []},
+        "garage_copy": {"title": "Garage Copy", "tasks": [], "cloned_from": "garage"},
+    }
+
+    removed = await storage_handler.async_delete_story_with_clones("kitchen")
+
+    assert removed == ["kitchen", "kitchen_copy", "kitchen_copy_2"]
+    saved = storage_handler.store.async_save.call_args[0][0]
+    assert set(saved) == {"garage", "garage_copy"}
+
+
+@pytest.mark.asyncio
+async def test_async_delete_story_with_clones_missing_story(storage_handler):
+    """Unknown story: nothing removed, nothing saved (even if orphan clones exist)."""
+    storage_handler.store.async_load.return_value = {
+        "x_copy": {"title": "X Copy", "tasks": [], "cloned_from": "x"},
+    }
+
+    assert await storage_handler.async_delete_story_with_clones("x") == []
+    storage_handler.store.async_save.assert_not_called()

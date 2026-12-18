@@ -31,6 +31,52 @@ class StorageHandler:
             current[story_id] = data
             await self.store.async_save(current)
 
+    async def async_delete_story(self, story_id: str) -> bool:
+        """Remove a story (description, tasks, states) from storage.
+
+        Returns:
+            True if the story existed and was removed, False otherwise.
+        """
+        async with self._lock:
+            current = await self.store.async_load() or {}
+            if story_id not in current:
+                return False
+            del current[story_id]
+            await self.store.async_save(current)
+            return True
+
+    async def async_delete_story_with_clones(self, story_id: str) -> list[str]:
+        """Remove a story and every story cloned from it (directly or indirectly).
+
+        Clones are linked through their ``cloned_from`` field.
+
+        Returns:
+            The IDs that were removed (empty if nothing matched).
+        """
+        async with self._lock:
+            current = await self.store.async_load() or {}
+            to_remove = {story_id} if story_id in current else set()
+            if not to_remove:
+                return []
+
+            # Walk the clone tree until no new descendants are found
+            changed = True
+            while changed:
+                changed = False
+                for sid, data in current.items():
+                    if (
+                        sid not in to_remove
+                        and isinstance(data, dict)
+                        and data.get("cloned_from") in to_remove
+                    ):
+                        to_remove.add(sid)
+                        changed = True
+
+            for sid in to_remove:
+                del current[sid]
+            await self.store.async_save(current)
+            return sorted(to_remove)
+
     async def async_mutate_story(
         self, story_id: str, mutator: Callable[[dict], Any]
     ) -> Any:

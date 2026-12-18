@@ -735,3 +735,109 @@ async def test_entity_lookup_with_legacy_story_id(hass: HomeAssistant):
 
         # Entity should be removed
         assert ("my_test_story", "my_test_story_task_0") not in task_entities
+
+
+def _remove_entry_mocks(other_entries=()):
+    hass = MagicMock()
+    hass.config_entries.async_entries.return_value = list(other_entries)
+    return hass
+
+
+async def test_async_remove_entry_deletes_story_data():
+    """Removing the entry deletes stored story so a same-name story starts fresh."""
+    from custom_components.storyflow import async_remove_entry
+
+    entry = MagicMock()
+    entry.entry_id = "e1"
+    entry.data = {"story_name": "Test Story", "story_id": "test_story"}
+    hass = _remove_entry_mocks()
+
+    with patch("custom_components.storyflow.StorageHandler") as mock_storage_cls:
+        storage = AsyncMock()
+        mock_storage_cls.return_value = storage
+
+        await async_remove_entry(hass, entry)
+
+        storage.async_delete_story_with_clones.assert_awaited_once_with("test_story")
+
+
+async def test_async_remove_entry_derives_id_from_name():
+    """Without a stored story_id the ID is generated from the story name."""
+    from custom_components.storyflow import async_remove_entry
+
+    entry = MagicMock()
+    entry.entry_id = "e1"
+    entry.data = {"story_name": "My Story"}
+    hass = _remove_entry_mocks()
+
+    with patch("custom_components.storyflow.StorageHandler") as mock_storage_cls:
+        storage = AsyncMock()
+        mock_storage_cls.return_value = storage
+
+        await async_remove_entry(hass, entry)
+
+        storage.async_delete_story_with_clones.assert_awaited_once_with("my_story")
+
+
+async def test_async_remove_entry_keeps_data_used_by_other_entry():
+    """Data is kept if another remaining entry uses the same story ID."""
+    from custom_components.storyflow import async_remove_entry
+
+    entry = MagicMock()
+    entry.entry_id = "e1"
+    entry.data = {"story_name": "Test Story", "story_id": "test_story"}
+    other = MagicMock()
+    other.entry_id = "e2"
+    other.data = {"story_name": "Test Story", "story_id": "test_story"}
+    hass = _remove_entry_mocks([entry, other])
+
+    with patch("custom_components.storyflow.StorageHandler") as mock_storage_cls:
+        storage = AsyncMock()
+        mock_storage_cls.return_value = storage
+
+        await async_remove_entry(hass, entry)
+
+        storage.async_delete_story_with_clones.assert_not_awaited()
+
+
+async def test_async_remove_entry_cleans_clone_references():
+    """Clones removed from storage also lose their in-memory references."""
+    from custom_components.storyflow import async_remove_entry
+
+    entry = MagicMock()
+    entry.entry_id = "e1"
+    entry.data = {"story_name": "Kitchen", "story_id": "kitchen"}
+    hass = _remove_entry_mocks()
+    clone_task = MagicMock(story_id="kitchen_copy")
+    other_task = MagicMock(story_id="other")
+    hass.data = {
+        DOMAIN: {
+            "progress_entities": {"kitchen_copy": object(), "other": object()},
+            "move_selectors": {"kitchen_copy": object()},
+            "select_callbacks": {"kitchen_copy": object()},
+            "sensor_callbacks": {"kitchen_copy": object()},
+            "button_callbacks": {"kitchen_copy": object()},
+            "task_entities": {
+                ("kitchen_copy", "t0"): clone_task,
+                ("other", "t0"): other_task,
+            },
+        }
+    }
+
+    with patch("custom_components.storyflow.StorageHandler") as mock_storage_cls:
+        storage = AsyncMock()
+        storage.async_delete_story_with_clones = AsyncMock(
+            return_value=["kitchen", "kitchen_copy"]
+        )
+        mock_storage_cls.return_value = storage
+
+        await async_remove_entry(hass, entry)
+
+    data = hass.data[DOMAIN]
+    assert "kitchen_copy" not in data["progress_entities"]
+    assert "other" in data["progress_entities"]
+    assert data["move_selectors"] == {}
+    assert data["select_callbacks"] == {}
+    assert data["sensor_callbacks"] == {}
+    assert data["button_callbacks"] == {}
+    assert list(data["task_entities"]) == [("other", "t0")]

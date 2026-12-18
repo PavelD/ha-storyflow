@@ -447,6 +447,9 @@ class StoryManager:
             "title": new_title,
             "description": source_data.get("description", ""),
             "tasks": cloned_tasks,
+            # Clones have no config entry of their own; remember the source so
+            # their stored data is removed together with the source story.
+            "cloned_from": story_id,
         }
 
         # Persist the cloned story
